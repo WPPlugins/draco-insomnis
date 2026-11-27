@@ -1,18 +1,29 @@
 === Draco Insomnis ===
 Contributors: opnvsole
-Tags: security, anti-spam, registration, honeypot, bots
+Tags: security, firewall, anti-spam, login, smtp
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.0
-Stable tag: 0.1.41
+Stable tag: 0.1.42
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Ab insomni custodita dracone. Stops fake sign-ups without captchas, feeds bots a fake success and keeps evidence for abuse reports.
+Security for WordPress without captchas: firewall, fake sign-up and spam blocking, two-step login, site mail (SMTP) and anti-copy.
 
 == Description ==
 
-Author: Soledad Sánchez Mohamed.
+Draco Insomnis brings together, in one plugin, the protections a WordPress site usually needs several plugins for. Each part is switched on separately. The firewall starts in log-only mode and anti-copy has one too, so you can see what they would stop before they stop anything.
+
+* **Firewall**: stops requests shaped like attacks and the scanners looking for weak spots, and says what each attack was after.
+* **Fake sign-ups**: spots bot registrations before the account exists, without captchas, and keeps evidence for abuse reports.
+* **Forms and comments confirmed by e-mail**: spam never reaches you, because bots do not confirm.
+* **Two-step login**: a stolen password alone is no longer enough.
+* **Site mail (SMTP)**: login codes, forms and orders actually arrive.
+* **Anti-copy**: makes it harder to copy the whole site in one go, without getting in the way of visitors or search engines.
+
+Free software, made by Notorius Vision: the open-source security core of OPNV. *Ab insomni custodita dracone.*
+
+= Fake sign-ups =
 
 Bots that create fake accounts usually post straight to the registration endpoint, ask for roles that do not exist, fill every field they see and come from rented servers. Draco Insomnis scores every public sign-up on those signs before the account exists.
 
@@ -69,6 +80,7 @@ Stops requests with the shape of an attack, and the scanners that look for weak 
 * **Scanners and probes.** Tools such as sqlmap, WPScan or Nikto, and requests for .env, .git, wp-config backups, phpinfo or known web shells.
 * **Files that must never be public.** phpMyAdmin, logs such as error_log and debug.log, and backup or editor copies (.bak, .old, .orig, .swp), when the request reaches WordPress. update.php is never refused. Files that run without WordPress, such as wp-admin/install.php, are out of reach of any plugin: refuse them in the web server.
 * **Starts in log-only mode**, so you can see what it would stop before it stops anything.
+* **Says what each attack was after**: backups, logs, server information pages, database tools, known exploits or back doors, with the name of well-known attacks (PHPUnit CVE-2017-9841, PHP-CGI, SPIP). Your own tests from an administrator's address are marked and left out of the summary.
 * **Automatic blocks**: five attacks in 10 minutes put the address on the block list for 7 days. Blocked addresses can still read the site, but not log in, post forms or use XML-RPC.
 * **Hides the list of user names** from anonymous visitors (?author=1 and the users REST endpoint).
 * **Limits failed logins** and always refuses XML-RPC system.multicall (hundreds of passwords in one call) and pingbacks.
@@ -180,6 +192,12 @@ The settings screen offers a list of common providers (for example Amazon SES, G
 Service: the mail provider the administrator has an account with, under the terms and privacy policy the administrator accepted with that provider. Draco has no agreement with any of them.
 
 == Changelog ==
+
+= 0.1.42 =
+* Firewall — the list of recent attacks says what each one was after (configuration and keys, backup copies, logs, server information pages, database tools, installers, known exploits, back doors) and names well-known attacks such as PHPUnit CVE-2017-9841, PHP-CGI or SPIP. It also shows the answer the visitor got and the whole browser string.
+* Firewall — rows from an administrator's address, such as your own tests, are marked, cannot be reported and do not count in the 7-day summary.
+* Evidence — the CSV for abuse reports has two new columns: what the attack was after and the known attack's name.
+* Translations — the new texts in all 39 languages.
 
 = 0.1.41 =
 * Firewall — "Hide versions" (off by default): takes the generator tags out of pages and feeds, and turns "?ver=" of styles and scripts into a code that still changes on every update, on public pages only.
