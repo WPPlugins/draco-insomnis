@@ -2,9 +2,9 @@
 Contributors: opnvsole
 Tags: security, anti-spam, registration, honeypot, bots
 Requires at least: 6.5
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.0
-Stable tag: 0.1.37
+Stable tag: 0.1.40
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -58,7 +58,7 @@ After the right password, WordPress asks for a 6-digit code sent by e-mail. A st
 * **The code is only sent after the right password**, expires in 10 minutes and allows 5 tries. Repeated failures block the address for 15 minutes.
 * **Trust this device for 7 days** (optional). Changing the password or e-mail of an account revokes its trusted devices.
 * **No lock-outs from missing mail.** It only switches on with SMTP working and switches itself off if that connection is forgotten.
-* **Recovery e-mail, like the PUK of a phone.** Everyone who needs a code keeps a second mailbox. The code screen can send the code there instead; "Lost your password?" accepts it too; after a password reset the next code goes only there. Changing it needs a code from the new address and one from the current one, and every change is told to the other mailbox. Administrators set it up before using the dashboard.
+* **Recovery e-mails, like the PUK of a phone.** Everyone who needs a code keeps up to three other mailboxes, added one at a time and each confirmed with a code; the screen shows the three slots in order, with their state. The last one cannot be removed while the code is required. The code screen can send the code there instead; "Lost your password?" accepts it too; after a password reset the next code goes only there. Changing it needs a code from the new address and one from the current one, and every change is told to the other mailbox. Administrators set it up before using the dashboard.
 * **Emergency exit for the owner:** `define('DRACO_MFA_OFF', true);` in wp-config.php. Only someone with access to the server can use it, unlike a "skip" button a thief could press.
 
 = Firewall =
@@ -67,11 +67,14 @@ Stops requests with the shape of an attack, and the scanners that look for weak 
 
 * **Precise signatures, not word lists.** Database injection, reading server files, running code and scripts in links are matched by their shape, so ordinary messages with words like "select", "update" or "delete" go through.
 * **Scanners and probes.** Tools such as sqlmap, WPScan or Nikto, and requests for .env, .git, wp-config backups, phpinfo or known web shells.
+* **Files that must never be public.** phpMyAdmin, logs such as error_log and debug.log, and backup or editor copies (.bak, .old, .orig, .swp), when the request reaches WordPress. update.php is never refused. Files that run without WordPress, such as wp-admin/install.php, are out of reach of any plugin: refuse them in the web server.
 * **Starts in log-only mode**, so you can see what it would stop before it stops anything.
 * **Automatic blocks**: five attacks in 10 minutes put the address on the block list for 7 days. Blocked addresses can still read the site, but not log in, post forms or use XML-RPC.
 * **Hides the list of user names** from anonymous visitors (?author=1 and the users REST endpoint).
 * **Limits failed logins** and always refuses XML-RPC system.multicall (hundreds of passwords in one call) and pingbacks.
 * **Never inspects people who can edit the site** and never blocks an address an administrator used recently. Emergency exit: `define('DRACO_WAF_OFF', true);` in wp-config.php.
+
+The Overview screen shows every module at a glance, with a checklist of what makes the biggest difference. It also says whether the PHP version of the site still gets security updates from php.net, and warns 90 days before they end.
 
 = Anti-copy =
 
@@ -101,6 +104,14 @@ The code is free software (GPLv2 or later). The names Draco Insomnis, Notorius V
 5. Open **Draco Insomnis → Two-step login** and tick **Ask for a code by e-mail after the password**.
 6. Open **Draco Insomnis → Firewall**, switch it on in **Log only**, and move to **Block** after a few days.
 7. If the site is behind Cloudflare or another proxy, choose the matching **Visitor address** option and check that "Your address as the plugin sees it" shows your real address.
+
+== Screenshots ==
+
+1. Overview — bots stopped, forms checked, firewall and modules at a glance.
+2. Anti-bot shield — protect sign-ups without captchas; evidence for abuse reports.
+3. Site mail (SMTP) — real mailbox, encrypted password, DMARC-friendly sender.
+4. Two-step login — e-mail codes after the password, recovery e-mail, trusted devices.
+5. Firewall — log-only or block; attack signatures without word-list false positives.
 
 == Frequently Asked Questions ==
 
@@ -167,6 +178,19 @@ The settings screen offers a list of common providers (for example Amazon SES, G
 Service: the mail provider the administrator has an account with, under the terms and privacy policy the administrator accepted with that provider. Draco has no agreement with any of them.
 
 == Changelog ==
+
+= 0.1.40 =
+* Firewall — also refuses the installers of a site that is already installed (Drupal and WordPress), phpMyAdmin, logs such as error_log and debug.log, and backup or editor copies (.bak, .old, .orig, .swp). update.php is never refused. Prompted by the Drupal installer flaws exploited in November 2026 (SA-CORE-2026-017 and 019).
+
+= 0.1.39 =
+* Site mail — fixed: opening the screen with the server of a known provider put that provider's port and encryption in the form instead of the saved ones; saving then switched SMTP off. They are now filled in only when you choose a provider.
+* Site mail — the server, username and sender name fields look like the others.
+
+= 0.1.38 =
+* Recovery e-mails — the screen always shows the three slots in order, with their state; a change under way asks for its code inside its own slot. Its tab has a light: green with three addresses, amber with some, grey with none.
+* Recovery e-mails — fixed: the last address could be removed while the login code was required. It now stays.
+* Overview — the checklist says whether the PHP version of the site still gets security updates, and warns 90 days before they end. Tested with PHP 8.5.
+* Translations — the new texts in all 39 languages; curly quotes in Spanish.
 
 = 0.1.37 =
 * Translations — every screen added since 0.1.27 (co-signature, trusted devices, recovery e-mails, malicious links, mail provider notes, block list) is now translated in all 39 languages. The Latin American Spanish translations had fallen behind and now match Spanish (Spain).
