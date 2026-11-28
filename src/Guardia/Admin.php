@@ -21,6 +21,7 @@ final class Admin
         add_action('admin_menu', [self::class, 'menu'], 11);
         add_action('admin_post_' . self::ACTION, [self::class, 'save']);
         Scanner::register();
+        Advisories\Advisories::register();
     }
 
     public static function menu(): void
@@ -57,6 +58,23 @@ final class Admin
             update_option(Scanner::OPTION_AUTO, empty($_POST['auto']) ? 'no' : 'yes', false);
             Scanner::schedule();
             $result = 'ok';
+        } elseif ($do === 'advisories') {
+            $on = !empty($_POST['advisories']);
+            $src = sanitize_key((string) ($_POST['advisories_source'] ?? ''));
+            if (in_array($src, [Advisories\Advisories::SOURCE_OPNV, Advisories\Advisories::SOURCE_WPV], true)) {
+                update_option(Advisories\Advisories::OPTION_SOURCE, $src, false);
+            }
+            update_option(Advisories\Advisories::OPTION_ENABLED, $on ? 'yes' : 'no', false);
+            if ($on) {
+                Advisories\Advisories::schedule();
+                Advisories\Advisories::run();
+            } else {
+                Advisories\Advisories::forget();
+            }
+            $result = 'advisories';
+        } elseif ($do === 'advisories_now' && Advisories\Advisories::enabled()) {
+            Advisories\Advisories::run();
+            $result = 'advisories';
         } elseif ($do === 'reviewed') {
             update_option(Store::OPTION_REVIEWED, gmdate('Y-m-d H:i'), false);
             $result = 'reviewed';
@@ -65,7 +83,7 @@ final class Admin
             Store::reset();
             $result = 'reset';
         }
-        wp_safe_redirect(admin_url('admin.php?page=' . self::SLUG . '&result=' . $result));
+        wp_safe_redirect(admin_url('admin.php?page=' . self::SLUG . '&result=' . $result) . ($result === 'advisories' ? '#draco-advisories' : ''));
         exit;
     }
 
@@ -82,6 +100,8 @@ final class Admin
             Brand::notice($last['worst'] === Diff::HIGH || $last['worst'] === Diff::CRITICAL_LEVEL ? 'error' : 'success', self::summary($last) . ($mailed > 0 ? ' ' . sprintf(__('An e-mail went to %d addresses.', 'draco-insomnis'), $mailed) : ''));
         } elseif ($result === 'ok') {
             Brand::notice('success', __('Changes saved.', 'draco-insomnis'));
+        } elseif ($result === 'advisories') {
+            Brand::notice('success', __('Known vulnerabilities checked.', 'draco-insomnis'));
         } elseif ($result === 'reviewed') {
             Brand::notice('success', __('Baseline marked as reviewed.', 'draco-insomnis'));
         } elseif ($result === 'reset') {
@@ -124,6 +144,7 @@ final class Admin
         echo '</form>';
         Brand::cardEnd();
 
+        self::advisoriesCard();
         if ($last !== null && get_option(Store::OPTION_REVIEWED, '') === '') {
             self::baselineCard();
         }
@@ -204,6 +225,72 @@ final class Admin
             Brand::emptyRow(5, __('Nothing new since the baseline.', 'draco-insomnis'));
         }
         echo '</tbody></table></div>';
+        Brand::cardEnd();
+    }
+
+    /** Known vulnerabilities of what is installed: switch, what is sent, and the findings. */
+    private static function advisoriesCard(): void
+    {
+        $on = Advisories\Advisories::enabled();
+        $res = Advisories\Advisories::result();
+        echo '<div id="draco-advisories"></div>';
+        $source = Advisories\Advisories::source();
+        Brand::card('shield', __('Known vulnerabilities', 'draco-insomnis'), __('Compares the installed plugins, themes and WordPress with a database of known WordPress vulnerabilities, twice a day. The installed versions are always compared on this server.', 'draco-insomnis'), Brand::pill(Brand::stateLabel($on ? 'on' : 'off'), $on ? 'on' : 'off'));
+        echo self::form('advisories'); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+        Brand::toggle('advisories', $on, __('Check installed software against known vulnerabilities', 'draco-insomnis'), __('Inactive plugins are checked too: their files are still on the server.', 'draco-insomnis'));
+        Brand::modes('advisories_source', $source, [
+            Advisories\Advisories::SOURCE_OPNV => [__('Wordfence Intelligence, through OPNV', 'draco-insomnis'), __('The whole list (about 3 MB) is downloaded from api.opnv.systems and searched here. Nothing about this site is sent, not even the names of its plugins.', 'draco-insomnis'), 'database'],
+            Advisories\Advisories::SOURCE_WPV => [__('WPVulnerability', 'draco-insomnis'), __('Asked one plugin at a time: the names of the plugins and themes and the WordPress version are sent. Data under CC0.', 'draco-insomnis'), 'cloud'],
+        ], 'draco-modes--stack');
+        submit_button(__('Save', 'draco-insomnis'), 'secondary', 'submit', false);
+        echo '</form>';
+        if ($on && $source === Advisories\Advisories::SOURCE_OPNV && Advisories\OpnvIndex::stale()) {
+            echo '<p class="draco-callout is-warn"><span class="dashicons dashicons-warning" aria-hidden="true"></span><span>' . esc_html(sprintf(
+                /* translators: %s: date */
+                __('The vulnerability list has not been updated since %s: OPNV may be out of reach. Checks go on with the last copy.', 'draco-insomnis'),
+                gmdate('Y-m-d', Advisories\OpnvIndex::state()['at'])
+            )) . '</span></p>';
+        }
+        if ($on && $res !== null) {
+            /* translators: 1: date and time (UTC), 2: number of plugins and themes checked */
+            echo '<p class="description" style="margin-top:10px">' . esc_html(sprintf(__('Last check: %1$s UTC · %2$d plugins, themes and WordPress checked', 'draco-insomnis'), gmdate('Y-m-d H:i', (int) $res['at']), (int) $res['checked']));
+            if ((int) $res['pending'] > 0) {
+                /* translators: %d: number still to check */
+                echo ' · ' . esc_html(sprintf(__('%d still to check: they follow on the next round.', 'draco-insomnis'), (int) $res['pending']));
+            }
+            echo ' ' . self::form('advisories_now'); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+            submit_button(__('Check now', 'draco-insomnis'), 'link', 'submit', false);
+            echo '</form></p>';
+            $kinds = ['core' => 'WordPress', 'plugin' => __('Plugin', 'draco-insomnis'), 'theme' => __('Theme', 'draco-insomnis')];
+            echo '<div class="draco-table-wrap"><table class="widefat striped draco-table"><thead><tr><th>' . esc_html__('Level', 'draco-insomnis') . '</th><th>' . esc_html__('Item', 'draco-insomnis') . '</th><th>' . esc_html__('Vulnerability', 'draco-insomnis') . '</th><th>' . esc_html__('Fix', 'draco-insomnis') . '</th></tr></thead><tbody>';
+            foreach ((array) $res['items'] as $f) {
+                $what = (string) $f['uuid'] === Advisories\Advisories::CLOSED . '|' . (string) $f['slug']
+                    ? __('Closed on WordPress.org: it gets no updates, often for security reasons.', 'draco-insomnis') . ((string) $f['title'] !== '' ? ' (' . (string) $f['title'] . ')' : '')
+                    : (string) $f['title'];
+                $cve = (array) $f['cve'] !== [] ? ' · ' . implode(', ', (array) $f['cve']) : '';
+                $link = (string) $f['link'] !== '' ? ' <a href="' . esc_url((string) $f['link']) . '" target="_blank" rel="noopener">' . esc_html__('details', 'draco-insomnis') . '</a>' : '';
+                /* translators: %s: version */
+                $fix = (string) $f['fixed'] !== '' ? sprintf(__('Update to %s or later', 'draco-insomnis'), (string) $f['fixed']) : __('No fix listed', 'draco-insomnis');
+                $level = self::severityPill((string) $f['severity']) . ((bool) $f['unauth'] ? '<br><small>' . esc_html__('without logging in', 'draco-insomnis') . '</small>' : '');
+                echo '<tr><td>' . wp_kses_post($level) . '</td>'
+                    . '<td>' . esc_html(($kinds[(string) $f['type']] ?? '') . ' · ' . (string) $f['name'] . ' ' . (string) $f['version']) . (!(bool) $f['active'] ? ' <small>(' . esc_html__('inactive', 'draco-insomnis') . ')</small>' : '') . '</td>'
+                    . '<td>' . esc_html($what . $cve) . $link . '</td><td>' . esc_html($fix) . '</td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- pill and link escape
+            }
+            if ((array) $res['items'] === []) {
+                Brand::emptyRow(4, __('No known vulnerabilities in what is installed.', 'draco-insomnis'));
+            }
+            echo '</tbody></table></div>';
+            // The data licence asks for the link to each record (the «details» links) and these notices.
+            if (($res['source'] ?? '') === Advisories\Advisories::SOURCE_OPNV) {
+                echo '<details class="draco-advanced" style="margin-top:10px"><summary>' . esc_html__('Source and licence of the vulnerability information', 'draco-insomnis') . '</summary>';
+                echo '<p class="description">' . esc_html__('Wordfence Intelligence Vulnerability Data Feed, by Defiant Inc., through the OPNV mirror.', 'draco-insomnis') . '</p>';
+                foreach ((array) ($res['notices'] ?? []) as $n) {
+                    echo '<p class="description"><strong>' . esc_html((string) ($n['notice'] ?? '')) . '</strong> ' . esc_html((string) ($n['license'] ?? ''))
+                        . ((string) ($n['license_url'] ?? '') !== '' ? ' <a href="' . esc_url((string) $n['license_url']) . '" target="_blank" rel="noopener">' . esc_html__('Licence', 'draco-insomnis') . '</a>' : '') . '</p>';
+                }
+                echo '</details>';
+            }
+        }
         Brand::cardEnd();
     }
 
@@ -289,6 +376,13 @@ final class Admin
         foreach (Store::findings(50) as $f) {
             if (in_array($f['severity'], [Diff::HIGH, Diff::CRITICAL_LEVEL], true) && strtotime((string) $f['observed_at'] . ' UTC') > time() - 30 * DAY_IN_SECONDS) {
                 $serious++;
+            }
+        }
+
+        $adv = Advisories\Advisories::enabled() ? Advisories\Advisories::result() : null;
+        if ($adv !== null) {
+            foreach ((array) $adv['items'] as $f) {
+                $serious += in_array($f['severity'], [Diff::HIGH, Diff::CRITICAL_LEVEL], true) ? 1 : 0;
             }
         }
 
