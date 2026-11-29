@@ -89,6 +89,20 @@ final class Admin
         } elseif ($do === Remediation::REPLACE_CORE) {
             Store::ensure();
             $result = 'c_' . CoreReplace::run(absint($_POST['item'] ?? 0), get_current_user_id());
+        } elseif ($do === Remediation::REVOKE_ADMIN && Requests::needed(Remediation::REVOKE_ADMIN)) {
+            Store::ensure();
+            $item = Store::item(absint($_POST['item'] ?? 0));
+            $can = $item !== null ? Switches::canRevoke((string) $item['item_key'], get_current_user_id()) : Quarantine::MISSING;
+            $result = $can === Switches::OK ? 'g_' . Requests::ask(Remediation::REVOKE_ADMIN, (string) $item['id'], (string) $item['item_key'], wp_get_current_user()) : 'w_' . $can;
+        } elseif (in_array($do, Switches::ACTIONS, true)) {
+            Store::ensure();
+            $result = 'w_' . Switches::run(absint($_POST['item'] ?? 0), $do, get_current_user_id());
+        } elseif ($do === Remediation::CLEAN_DB) {
+            Store::ensure();
+            $result = 'x_' . DbClean::run(absint($_POST['item'] ?? 0), get_current_user_id());
+        } elseif ($do === Remediation::REPLACE_PLUGIN) {
+            Store::ensure();
+            $result = 'p_' . PluginReplace::run(absint($_POST['item'] ?? 0), get_current_user_id());
         } elseif ($do === Remediation::BLOCK || $do === Remediation::UNBLOCK) {
             Store::ensure();
             $item = absint($_POST['item'] ?? 0);
@@ -119,6 +133,38 @@ final class Admin
                 \DracoInsomnis\Shield\Store::ensureTables();
                 \DracoInsomnis\Shield\Store::log('0.0.0.0', '0.0.0.0', 'guardia:autoblock', ['score' => 0, 'verdict' => 'human', 'reasons' => ['guardia']], '', ['on' => $result === 'a_on', 'user' => (int) $user->ID]);
             }
+        } elseif ($do === Remediation::DELETE && Requests::needed(Remediation::DELETE)) {
+            Store::ensure();
+            $name = (string) preg_replace('/[^0-9a-f-]/', '', (string) wp_unslash($_POST['entry'] ?? '')); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- reduced to digits, hex and dashes
+            $entry = Quarantine::entry($name);
+            $user = wp_get_current_user();
+            $result = $entry === null ? 'd_' . Quarantine::MISSING : (!Package::downloaded($name, (int) $user->ID) ? 'd_' . Package::NOT_DOWNLOADED : 'g_' . Requests::ask(Remediation::DELETE, $name, (string) $entry['key'], $user));
+            $entry = '';
+        } elseif ($do === 'two_admins') {
+            $user = wp_get_current_user();
+            if (!empty($_POST['two_admins'])) {
+                $result = Requests::on() ? 'ok' : (Approval::canSwitchOn(Requests::admins()) ? 'g_on' : 'g_one_admin');
+                if ($result === 'g_on') {
+                    update_option(Requests::OPTION_ON, 'yes', false);
+                }
+            } elseif (!Requests::on()) {
+                $result = 'ok';
+            } elseif (Requests::needed(Approval::SWITCH_OFF)) {
+                $result = 'g_' . Requests::ask(Approval::SWITCH_OFF, '', '', $user);
+            } else {
+                update_option(Requests::OPTION_ON, 'no', false);
+                $result = 'g_off';
+            }
+            if ($result === 'g_on' || $result === 'g_off') {
+                \DracoInsomnis\Shield\Store::ensureTables();
+                \DracoInsomnis\Shield\Store::log('0.0.0.0', '0.0.0.0', 'guardia:two_admins', ['score' => 0, 'verdict' => 'human', 'reasons' => ['guardia']], '', ['on' => $result === 'g_on', 'user' => (int) $user->ID]);
+            }
+        } elseif ($do === 'approve' || $do === 'withdraw') {
+            Store::ensure();
+            $req = sanitize_key((string) ($_POST['request'] ?? ''));
+            $code = (string) preg_replace('/\D/', '', (string) wp_unslash($_POST['code'] ?? '')); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- digits only
+            $result = 'g_' . ($do === 'approve' ? Requests::approve($req, wp_get_current_user(), $code) : Requests::withdraw($req, wp_get_current_user()));
+            $entry = in_array(substr($result, 2), [Confirm::SENT, Confirm::WRONG], true) ? $req : '';
         } elseif ($do === Remediation::DELETE) {
             Store::ensure();
             $name = (string) preg_replace('/[^0-9a-f-]/', '', (string) wp_unslash($_POST['entry'] ?? '')); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- reduced to digits, hex and dashes
@@ -128,7 +174,7 @@ final class Admin
             $result = 'd_' . (Package::needsCode($user) && $code === '' ? Package::sendCode($name, $user) : Package::delete($name, $user, $code));
             $entry = in_array(substr($result, 2), [Package::CODE_SENT, Package::CODE_WRONG], true) ? $name : '';
         }
-        $anchor = $result === 'advisories' ? '#draco-advisories' : (str_starts_with($result, 'q_') || str_starts_with($result, 'r_') || str_starts_with($result, 'c_') || str_starts_with($result, 'd_') ? '#draco-quarantine' : (str_starts_with($result, 'b_') || str_starts_with($result, 'u_') ? '#draco-findings' : (str_starts_with($result, 'a_') ? '#draco-autoblock' : '')));
+        $anchor = str_starts_with($result, 'g_') ? '#draco-requests' : ($result === 'advisories' ? '#draco-advisories' : (str_starts_with($result, 'q_') || str_starts_with($result, 'r_') || str_starts_with($result, 'c_') || str_starts_with($result, 'p_') || str_starts_with($result, 'x_') || str_starts_with($result, 'd_') ? '#draco-quarantine' : (str_starts_with($result, 'b_') || str_starts_with($result, 'u_') || str_starts_with($result, 'w_') ? '#draco-findings' : (str_starts_with($result, 'a_') ? '#draco-autoblock' : ''))));
         wp_safe_redirect(admin_url('admin.php?page=' . self::SLUG . '&result=' . $result . (($entry ?? '') !== '' ? '&entry=' . $entry : '')) . $anchor);
         exit;
     }
@@ -137,7 +183,7 @@ final class Admin
     {
         $result = sanitize_key((string) ($_GET['result'] ?? '')); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only
         $last = Scanner::last();
-        Brand::open(__('Integrity', 'draco-insomnis'), __('Watches administrators, plugins, configuration files, PHP files in uploads and scheduled tasks. The first scan is the baseline, which you review once; after that only what is new, changes or comes back after being removed is shown. Guardia changes nothing by itself unless you switch on automatic block: from the lists below you can block a suspicious file, move it to quarantine, where it cannot run, and put it back.', 'draco-insomnis') . ' ' . __('WordPress core files are compared with the official checksums from wordpress.org.', 'draco-insomnis'));
+        Brand::open(__('Integrity', 'draco-insomnis'), __('Watches administrators, plugins, configuration files, PHP files in uploads and scheduled tasks. The first scan is the baseline, which you review once; after that only what is new, changes or comes back after being removed is shown. Guardia changes nothing by itself unless you switch on automatic block: from the lists below you can block a suspicious file, move it to quarantine, where it cannot run, and put it back.', 'draco-insomnis') . ' ' . __('WordPress core files and the files of plugins from wordpress.org are compared with the official checksums.', 'draco-insomnis'));
         if ($result === 'busy') {
             Brand::notice('warning', __('A scan is already running. Try again in a few minutes.', 'draco-insomnis'));
         } elseif ($result === 'scanned' && $last !== null) {
@@ -157,8 +203,14 @@ final class Admin
             Brand::notice('success', __('Baseline marked as reviewed.', 'draco-insomnis'));
         } elseif ($result === 'reset') {
             Brand::notice('success', __('Guardia was emptied. The next scan takes a new baseline.', 'draco-insomnis'));
-        } elseif (str_starts_with($result, 'q_') || str_starts_with($result, 'r_') || str_starts_with($result, 'c_')) {
+        } elseif (str_starts_with($result, 'q_') || str_starts_with($result, 'r_') || str_starts_with($result, 'c_') || str_starts_with($result, 'p_')) {
             self::remediationNotice($result);
+        } elseif (str_starts_with($result, 'x_')) {
+            self::cleanNotice($result);
+        } elseif (str_starts_with($result, 'w_')) {
+            self::switchNotice($result);
+        } elseif (str_starts_with($result, 'g_')) {
+            self::requestNotice($result);
         } elseif (str_starts_with($result, 'b_') || str_starts_with($result, 'u_')) {
             self::blockNotice($result);
         } elseif (str_starts_with($result, 'd_')) {
@@ -179,11 +231,22 @@ final class Admin
             /* translators: %s: reason, such as «wordpress.org answered HTTP 503.» */
             Brand::notice('warning', sprintf(__('WordPress core files were not checked in the last scan: %s They are checked again on the next one.', 'draco-insomnis'), (string) $last['partial'][Diff::CORE]));
         }
+        if ($last !== null && isset($last['partial'][Diff::PLUGIN_FILE]) && $last['partial'][Diff::PLUGIN_FILE] !== 'not_checked') {
+            /* translators: %s: reason, such as «wordpress.org answered HTTP 503.» */
+            Brand::notice('warning', sprintf(__('Some plugins were not compared with wordpress.org in the last scan: %s They are compared again on the next one.', 'draco-insomnis'), (string) $last['partial'][Diff::PLUGIN_FILE]));
+        }
         if ($last !== null && $last['truncated']) {
             /* translators: %d: number of files */
             Brand::notice('error', sprintf(__('Uploads holds more than %d PHP files: only the first ones were looked at. Media folders should hold none.', 'draco-insomnis'), Inventory::MAX_UPLOAD_FILES));
         }
 
+        $seal = $last !== null ? Store::verifySeal() : null;
+        if ($seal !== null && $seal['broken'] > 0) {
+            /* translators: %d: number of the entry */
+            Brand::notice('error', sprintf(__('Guardia\'s record was changed: entry %d no longer matches its seal (it, or the one before it, was edited or deleted in the database). What it says from there on cannot be trusted.', 'draco-insomnis'), $seal['broken']));
+        } elseif ($seal !== null && !$seal['head_ok']) {
+            Brand::notice('error', __('Guardia\'s record was changed: its last entries were removed from the database (the stored seal is not the last one).', 'draco-insomnis'));
+        }
         $state = self::state();
         Brand::card('visibility', __('Scan', 'draco-insomnis'), $last === null ? __('No scan yet.', 'draco-insomnis') : self::lastLine($last), Brand::pill(Brand::stateLabel($state), $state));
         echo self::form('scan'); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
@@ -197,6 +260,23 @@ final class Admin
                 $parts[] = esc_html($label) . ': <strong>' . (int) ($counts[$kind] ?? 0) . '</strong>';
             }
             echo implode(' · ', $parts) . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped above
+            if ($seal !== null && $seal['sealed'] > 0 && $seal['broken'] === 0 && $seal['head_ok']) {
+                echo '<p class="description">' . esc_html(sprintf(
+                    /* translators: 1: number of entries, 2: the first characters of a SHA-256 */
+                    __('Record intact: %1$d sealed entries, last seal %2$s.', 'draco-insomnis'),
+                    $seal['sealed'],
+                    Seal::short($seal['last'])
+                )) . ($seal['unsealed'] > 0 ? ' ' . esc_html(sprintf(
+                    /* translators: %d: number of entries */
+                    __('%d older entries are from before the record was sealed.', 'draco-insomnis'),
+                    $seal['unsealed']
+                )) : '') . '</p>';
+            }
+            $unchecked = array_map('strval', (array) ($last['unchecked'] ?? []));
+            if ($unchecked !== []) {
+                /* translators: %s: plugin folders */
+                echo '<p class="description">' . esc_html(sprintf(__('Not on wordpress.org, so their files are not compared: %s', 'draco-insomnis'), implode(', ', $unchecked))) . '</p>';
+            }
         }
         echo '<form method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="margin-top:14px">';
         wp_nonce_field(self::ACTION);
@@ -211,7 +291,9 @@ final class Admin
         submit_button(__('Save', 'draco-insomnis'), 'secondary', 'submit', false);
         echo '</form>';
         self::autoBlockForm($result);
+        self::twoAdminsForm();
         Brand::cardEnd();
+        self::requestsCard($result);
 
         self::advisoriesCard();
         if ($last !== null && get_option(Store::OPTION_REVIEWED, '') === '') {
@@ -221,6 +303,7 @@ final class Admin
             self::findingsCard();
         }
         self::quarantineCard();
+        self::switchedOffCard();
         if ($last !== null) {
             self::resetCard();
         }
@@ -357,6 +440,13 @@ final class Admin
         if (in_array(Remediation::UNBLOCK, $allowed, true)) {
             $out .= self::button(Remediation::UNBLOCK, $id, __('Lift the block', 'draco-insomnis'), __('The file can be opened from the web again. Lift the block?', 'draco-insomnis')) . ' ';
         }
+        $out .= self::switchButtons($allowed, $id, (string) ($r['item_key'] ?? ''));
+        if (in_array(Remediation::CLEAN_DB, $allowed, true)) {
+            $out .= self::cleanButton($id, (string) ($r['item_key'] ?? ''));
+        }
+        if (in_array(Remediation::REPLACE_PLUGIN, $allowed, true)) {
+            $out .= self::button(Remediation::REPLACE_PLUGIN, $id, __('Replace with the official copy', 'draco-insomnis'), __('Draco downloads this file from wordpress.org for the installed version of the plugin, checks it against the official checksum and puts it in place. The modified file is kept in Quarantine, so it can be put back. Replace it?', 'draco-insomnis')) . ' ';
+        }
         if (in_array(Remediation::REPLACE_CORE, $allowed, true)) {
             $out .= self::button(Remediation::REPLACE_CORE, $id, __('Replace with the official copy', 'draco-insomnis'), __('Draco downloads this file from wordpress.org for your WordPress version, checks it against the official checksum and puts it in place. The modified file is kept in Quarantine, so it can be put back. Replace it?', 'draco-insomnis')) . ' ';
         }
@@ -368,6 +458,74 @@ final class Admin
             : __('The file leaves its folder and can no longer run. You can put it back from Quarantine. Move it?', 'draco-insomnis');
 
         return $out . self::button(Remediation::QUARANTINE, $id, __('Move to quarantine', 'draco-insomnis'), $warn);
+    }
+
+    /** «Ask another administrator before what cannot be undone» (docs/adr/0004): off by default. */
+    private static function twoAdminsForm(): void
+    {
+        $admins = Requests::admins();
+        echo '<form id="draco-two-admins" method="post" action="' . esc_url(admin_url('admin-post.php')) . '" style="margin-top:14px">';
+        wp_nonce_field(self::ACTION);
+        echo '<input type="hidden" name="action" value="' . esc_attr(self::ACTION) . '"><input type="hidden" name="do" value="two_admins">';
+        $help = __('Deleting a file for good, removing someone\'s administrator rights and switching this off wait until another administrator approves them in this screen. They get an e-mail; a request is gone after 24 hours.', 'draco-insomnis');
+        if ($admins < 2) {
+            $help .= ' ' . (Requests::on() ? __('The site has one administrator now, so this does not apply.', 'draco-insomnis') : __('Needs at least two administrators.', 'draco-insomnis'));
+        }
+        Brand::toggle('two_admins', Requests::on(), __('Ask another administrator before what cannot be undone', 'draco-insomnis'), $help);
+        submit_button(__('Save', 'draco-insomnis'), 'secondary', 'submit', false);
+        echo '</form>';
+    }
+
+    /** What waits for another administrator, with Approve / Reject (or Withdraw for the one who asked). */
+    private static function requestsCard(string $result): void
+    {
+        $all = Requests::all();
+        if ($all === []) {
+            return;
+        }
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- display only: which request waits for its code
+        $waiting = in_array($result, ['g_' . Confirm::SENT, 'g_' . Confirm::WRONG], true) ? sanitize_key((string) ($_GET['entry'] ?? '')) : '';
+        $me = get_current_user_id();
+        echo '<div id="draco-requests"></div>';
+        Brand::card('groups', __('Waiting for another administrator', 'draco-insomnis'), __('Each of these runs only when an administrator other than the one who asked approves it. If you do not know why it was asked, reject it.', 'draco-insomnis'), '', 'warn');
+        echo '<div class="draco-table-wrap"><table class="widefat striped draco-table"><thead><tr><th>' . esc_html__('Date (UTC)', 'draco-insomnis') . '</th><th>' . esc_html__('Asked by', 'draco-insomnis') . '</th><th>' . esc_html__('What', 'draco-insomnis') . '</th><th>' . esc_html__('Action', 'draco-insomnis') . '</th></tr></thead><tbody>';
+        foreach ($all as $id => $r) {
+            $who = get_userdata((int) $r['by']);
+            $own = (int) $r['by'] === $me;
+            $hidden = '<input type="hidden" name="request" value="' . esc_attr((string) $id) . '">';
+            $cell = self::form('withdraw') . $hidden . '<button type="submit" class="button button-small">' . esc_html($own ? __('Withdraw', 'draco-insomnis') : __('Reject', 'draco-insomnis')) . '</button></form>';
+            if (!$own) {
+                $code = $waiting === (string) $id ? '<input type="text" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" size="7" required autocomplete="one-time-code" placeholder="' . esc_attr__('Code', 'draco-insomnis') . '" style="margin-right:4px"> ' : '';
+                $cell = self::form('approve') . $hidden . $code . '<button type="submit" class="button button-small button-primary" onclick="return confirm(\'' . esc_js(__('It runs now and cannot be undone. Approve it?', 'draco-insomnis')) . '\')">' . esc_html__('Approve', 'draco-insomnis') . '</button></form> ' . $cell;
+            }
+            // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- every part escaped here; form() escapes its own
+            echo '<tr><td>' . esc_html(gmdate('Y-m-d H:i', (int) $r['at'])) . '</td><td>' . esc_html($who instanceof \WP_User ? (string) $who->display_name : '#' . (int) $r['by']) . '</td><td>' . esc_html(Requests::actionLabel((string) $r['action']) . ((string) $r['label'] !== '' ? ' · ' . (string) $r['label'] : '')) . '</td><td>' . $cell . '</td></tr>';
+        }
+        echo '</tbody></table></div>';
+        Brand::cardEnd();
+    }
+
+    private static function requestNotice(string $result): void
+    {
+        $code = substr($result, 2);
+        $texts = [
+            Requests::REQUESTED => ['warning', __('Another administrator has to approve this: they got an e-mail. It waits below, under «Waiting for another administrator», for 24 hours.', 'draco-insomnis')],
+            Requests::APPROVED => ['success', __('Approved and done. Both names are in Draco\'s log.', 'draco-insomnis')],
+            Requests::FAILED => ['error', __('Approved, but it could not be done (the file, the account or the setting changed in between). Look at the list again.', 'draco-insomnis')],
+            Requests::WITHDRAWN => ['success', __('The request was taken back. Nothing was done.', 'draco-insomnis')],
+            Approval::OWN => ['error', __('You asked for it: another administrator has to approve it.', 'draco-insomnis')],
+            Approval::GONE => ['error', __('That request is no longer there (approved, rejected or more than a day old).', 'draco-insomnis')],
+            Approval::DUPLICATE => ['warning', __('This was already asked for and is waiting for another administrator.', 'draco-insomnis')],
+            Confirm::SENT => ['warning', __('A code was sent to your e-mail. Type it next to the request to approve it.', 'draco-insomnis')],
+            Confirm::WRONG => ['error', __('That code is not right. Try again.', 'draco-insomnis')],
+            Confirm::EXPIRED => ['error', __('The code expired or was tried too many times. Press «Approve» again for a new one.', 'draco-insomnis')],
+            Confirm::NOT_SENT => ['error', __('The code could not be sent. Check Site mail (SMTP).', 'draco-insomnis')],
+            'on' => ['success', __('From now on, what cannot be undone waits for another administrator.', 'draco-insomnis')],
+            'off' => ['success', __('Another administrator is no longer asked.', 'draco-insomnis')],
+            'one_admin' => ['error', __('The site has only one administrator: there is nobody else to ask.', 'draco-insomnis')],
+        ];
+        [$type, $text] = $texts[$code] ?? ['error', __('Nothing changed.', 'draco-insomnis')];
+        Brand::notice($type, $text);
     }
 
     /** Automatic block (docs/adr/0002): off by default; switching it on asks for the e-mail code when Draco's MFA applies. */
@@ -383,6 +541,111 @@ final class Admin
         }
         submit_button(__('Save', 'draco-insomnis'), 'secondary', 'submit', false);
         echo '</form>';
+    }
+
+    /**
+     * Switch off and on again: administrator rights, a plugin, a scheduled task (docs/adr/0004).
+     *
+     * @param list<string> $allowed
+     */
+    private static function switchButtons(array $allowed, int $id, string $key): string
+    {
+        $out = '';
+        $labels = [
+            Remediation::REVOKE_ADMIN => [__('Remove administrator rights', 'draco-insomnis'), __('The account keeps its posts and its login, but loses every role and is logged out everywhere. Its roles are kept, so you can give them back. Remove its rights?', 'draco-insomnis')],
+            Remediation::RESTORE_ADMIN => [__('Give the rights back', 'draco-insomnis'), __('The account gets back the roles it had. Give them back?', 'draco-insomnis')],
+            Remediation::DEACTIVATE_PLUGIN => [__('Deactivate', 'draco-insomnis'), __('The plugin stops running; its own deactivation code is not run. Its files stay where they are, so you can activate it again. Deactivate it?', 'draco-insomnis')],
+            Remediation::ACTIVATE_PLUGIN => [__('Activate again', 'draco-insomnis'), __('The plugin runs again. Activate it?', 'draco-insomnis')],
+            Remediation::UNSCHEDULE => [__('Unschedule', 'draco-insomnis'), __('Every run of this task is taken off the schedule and kept, so you can schedule it again. Unschedule it?', 'draco-insomnis')],
+            Remediation::RESCHEDULE => [__('Schedule again', 'draco-insomnis'), __('The task goes back on the schedule as it was. Schedule it again?', 'draco-insomnis')],
+        ];
+        foreach ($labels as $action => [$label, $question]) {
+            if (!in_array($action, $allowed, true)) {
+                continue;
+            }
+            // Not offered where it would be refused anyway: your own account, the last administrator, Draco itself.
+            if ($action === Remediation::REVOKE_ADMIN && Switches::canRevoke($key, get_current_user_id()) !== Switches::OK) {
+                continue;
+            }
+            if ($action === Remediation::DEACTIVATE_PLUGIN && Switches::protectedPlugin($key)) {
+                continue;
+            }
+            $out .= self::button($action, $id, $label, $question) . ' ';
+        }
+
+        return $out;
+    }
+
+    /** What Guardia switched off, with the button that switches it on again. */
+    private static function switchedOffCard(): void
+    {
+        Store::ensure();
+        $rows = Store::switchedOff();
+        if ($rows === []) {
+            return;
+        }
+        $kinds = self::kinds();
+        $states = [Remediation::REVOKED => __('Rights removed', 'draco-insomnis'), Remediation::DEACTIVATED => __('Deactivated', 'draco-insomnis'), Remediation::UNSCHEDULED => __('Unscheduled', 'draco-insomnis')];
+        echo '<div id="draco-switched"></div>';
+        Brand::card('controls-pause', __('Switched off by Guardia', 'draco-insomnis'), __('Administrators without their rights, plugins deactivated and tasks taken off the schedule from this screen. Nothing was deleted: each one can be switched on again.', 'draco-insomnis'));
+        echo '<div class="draco-table-wrap"><table class="widefat striped draco-table"><thead><tr><th>' . esc_html__('Date (UTC)', 'draco-insomnis') . '</th><th>' . esc_html__('Type', 'draco-insomnis') . '</th><th>' . esc_html__('Item', 'draco-insomnis') . '</th><th>' . esc_html__('Action', 'draco-insomnis') . '</th></tr></thead><tbody>';
+        foreach ($rows as $r) {
+            echo '<tr><td>' . esc_html(substr((string) $r['remediated_at'], 0, 16)) . '</td><td>' . esc_html($kinds[(string) $r['kind']] ?? (string) $r['kind']) . '</td><td><code>' . esc_html((string) ($r['label'] !== '' ? $r['label'] : $r['item_key'])) . '</code></td><td>'
+                . Brand::pill($states[(string) $r['remediation']] ?? (string) $r['remediation'], 'warn') . ' ' . self::actionCell($r) . '</td></tr>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- pill and actionCell escape
+        }
+        echo '</tbody></table></div>';
+        Brand::cardEnd();
+    }
+
+    private static function switchNotice(string $result): void
+    {
+        $code = substr($result, 2);
+        $texts = [
+            Switches::OK => __('Done. It is listed under «Switched off by Guardia» until it is switched on again.', 'draco-insomnis'),
+            Switches::OWN => __('You cannot remove your own administrator rights from here.', 'draco-insomnis'),
+            Switches::LAST => __('This is the last administrator: removing its rights would leave the site without one.', 'draco-insomnis'),
+            Switches::MULTISITE => __('On a multisite network this is done from the network screens.', 'draco-insomnis'),
+            Switches::PROTECTED => __('Draco cannot deactivate itself, nor the plugin it is part of.', 'draco-insomnis'),
+            Switches::FAILED => __('WordPress refused it. Nothing changed.', 'draco-insomnis'),
+            Quarantine::NOT_ALLOWED => __('That is not possible for this finding now (or it was already done).', 'draco-insomnis'),
+            Quarantine::BUSY => __('Another administrator is acting on this right now. Look at the list again.', 'draco-insomnis'),
+            Quarantine::MISSING => __('It is no longer there.', 'draco-insomnis'),
+        ];
+        Brand::notice($code === Switches::OK ? 'success' : 'error', $texts[$code] ?? __('Nothing changed.', 'draco-insomnis'));
+    }
+
+    /** «Remove the injected code», with the fragments it takes out shown first (docs/adr/0004). */
+    private static function cleanButton(int $itemId, string $key): string
+    {
+        $hits = DbClean::preview($key);
+        if ($hits === []) {
+            return '<small>' . esc_html__('No injected code there now: scan again.', 'draco-insomnis') . '</small> ';
+        }
+        $list = '';
+        foreach ($hits as $h) {
+            $text = strlen($h['fragment']) > 400 ? substr($h['fragment'], 0, 400) . '…' : $h['fragment'];
+            $list .= '<li><code style="white-space:pre-wrap;word-break:break-all">' . esc_html($text) . '</code></li>';
+        }
+
+        /* translators: %d: number of fragments */
+        return '<details class="draco-details"><summary>' . esc_html(sprintf(__('Fragments that will be removed: %d', 'draco-insomnis'), count($hits))) . '</summary><ul>' . $list . '</ul></details>'
+            . self::button(Remediation::CLEAN_DB, $itemId, __('Remove the injected code', 'draco-insomnis'), __('Only the fragments listed are removed; the rest of the text stays as it is. The whole previous text is kept in Quarantine, so it can be put back. Remove them?', 'draco-insomnis')) . ' ';
+    }
+
+    private static function cleanNotice(string $result): void
+    {
+        $code = substr($result, 2);
+        $texts = [
+            Quarantine::OK => __('The injected code was removed. The previous text is in Quarantine, so it can be put back.', 'draco-insomnis'),
+            DbClean::CHANGED => __('The code there is not the one the scan found (someone changed it since). Nothing changed: scan again and look at it first.', 'draco-insomnis'),
+            DbClean::WRITE_FAILED => __('The cleaned text could not be saved. Nothing changed.', 'draco-insomnis'),
+            Quarantine::NOT_ALLOWED => __('This finding cannot be cleaned (or it already was).', 'draco-insomnis'),
+            Quarantine::BUSY => __('Another administrator is acting on this right now. Look at the list again.', 'draco-insomnis'),
+            Quarantine::MISSING => __('That post or setting is no longer there.', 'draco-insomnis'),
+            Quarantine::NO_FOLDER => __('Draco cannot write a quarantine folder on this server, so it cannot keep the previous text. Nothing changed.', 'draco-insomnis'),
+            Quarantine::MOVE_FAILED => __('The previous text could not be kept in Quarantine. Nothing changed.', 'draco-insomnis'),
+        ];
+        Brand::notice($code === Quarantine::OK ? 'success' : 'error', $texts[$code] ?? __('Nothing changed.', 'draco-insomnis'));
     }
 
     /** A small form with one confirmed button acting on one item. */
@@ -426,6 +689,7 @@ final class Admin
         $kinds = self::kinds();
         echo '<div class="draco-table-wrap"><table class="widefat striped draco-table"><thead><tr><th>' . esc_html__('Date (UTC)', 'draco-insomnis') . '</th><th>' . esc_html__('Type', 'draco-insomnis') . '</th><th>' . esc_html__('Item', 'draco-insomnis') . '</th><th>' . esc_html__('Size', 'draco-insomnis') . '</th><th>SHA-256</th><th>' . esc_html__('Action', 'draco-insomnis') . '</th></tr></thead><tbody>';
         $warn = __('The file goes back where it was and can run again. Put it back?', 'draco-insomnis');
+        $warnDb = __('The previous text goes back, with the code that was removed from it. Put it back?', 'draco-insomnis');
         $user = wp_get_current_user();
         $askCode = Package::needsCode($user);
         // phpcs:disable WordPress.Security.NonceVerification.Recommended -- display only: which entry waits for its code
@@ -447,7 +711,7 @@ final class Admin
             // phpcs:disable WordPress.Security.EscapeOutput.OutputNotEscaped -- every part escaped here; form() escapes its own
             echo '<tr><td>' . esc_html(substr((string) $r['at'], 0, 16)) . '</td><td>' . esc_html($kinds[(string) $r['kind']] ?? (string) $r['kind']) . '</td><td><code>' . esc_html((string) $r['key']) . '</code></td><td>' . esc_html(size_format((int) $r['size'])) . '</td><td><code title="' . esc_attr((string) $r['sha256']) . '">' . esc_html(substr((string) $r['sha256'], 0, 12)) . '…</code></td><td>'
                 . self::form(Remediation::RESTORE) . '<input type="hidden" name="entry" value="' . esc_attr($name) . '">'
-                . '<button type="submit" class="button button-small" onclick="return confirm(\'' . esc_js($warn) . '\')">' . esc_html__('Put back', 'draco-insomnis') . '</button></form> '
+                . '<button type="submit" class="button button-small" onclick="return confirm(\'' . esc_js((string) $r['kind'] === Diff::DB ? $warnDb : $warn) . '\')">' . esc_html__('Put back', 'draco-insomnis') . '</button></form> '
                 . '<a class="button button-small" href="' . esc_url(Package::url($name)) . '">' . esc_html__('Download a copy', 'draco-insomnis') . '</a> '
                 . $delete . '</td></tr>';
             // phpcs:enable
@@ -479,7 +743,7 @@ final class Admin
     {
         $code = substr($result, 2);
         $restore = str_starts_with($result, 'r_');
-        $core = str_starts_with($result, 'c_');
+        $core = str_starts_with($result, 'c_') || str_starts_with($result, 'p_');
         $texts = [
             Quarantine::OK => $restore ? __('The file is back where it was.', 'draco-insomnis') : ($core ? __('The official copy is in place, checked against wordpress.org. The modified file is in Quarantine.', 'draco-insomnis') : __('The file is in quarantine: it can no longer run.', 'draco-insomnis')),
             CoreReplace::NO_SUMS => __('There are no official checksums for this WordPress version and language, so Draco cannot tell which copy is the right one. Nothing changed.', 'draco-insomnis'),
@@ -487,13 +751,18 @@ final class Admin
             CoreReplace::DOWNLOAD_FAILED => __('The official copy could not be downloaded from wordpress.org. Nothing changed; try again later.', 'draco-insomnis'),
             CoreReplace::WRITE_FAILED => __('The official copy could not be written, so the modified file was put back. Nothing changed.', 'draco-insomnis'),
             Quarantine::NOT_ALLOWED => __('This finding cannot be moved to quarantine (or it already is).', 'draco-insomnis'),
+        ];
+        if (str_starts_with($result, 'p_')) {
+            $texts[PluginReplace::NO_SUMS] = __('wordpress.org has no checksums for the installed version of this plugin, or the plugin is no longer installed, so Draco cannot tell which copy is the right one. Nothing changed.', 'draco-insomnis');
+        }
+        $texts += [
             Quarantine::BUSY => __('Another administrator is acting on this file right now. Look at the list again.', 'draco-insomnis'),
             Quarantine::MISSING => $restore ? __('That file is no longer in quarantine.', 'draco-insomnis') : __('The file is no longer there.', 'draco-insomnis'),
             Quarantine::UNSAFE => __('The path of this file leads outside its folder (a link, or an odd name): Draco does not move it.', 'draco-insomnis'),
             Quarantine::NO_FOLDER => __('Draco cannot write a quarantine folder on this server, neither outside the web folder nor in uploads.', 'draco-insomnis'),
             Quarantine::MOVE_FAILED => __('The file could not be moved. Nothing changed.', 'draco-insomnis'),
             Quarantine::CHANGED => __('The quarantined file is not the one that was moved (its SHA-256 differs): it is not put back.', 'draco-insomnis'),
-            Quarantine::TAKEN => __('Another file is already at that path: it is not overwritten. Look at it first.', 'draco-insomnis'),
+            Quarantine::TAKEN => __('Something else is there now (another file at that path, or the text was edited after the cleaning): it is not overwritten. Look at it first.', 'draco-insomnis'),
         ];
         Brand::notice($code === Quarantine::OK ? 'success' : 'error', $texts[$code] ?? __('Nothing changed.', 'draco-insomnis'));
     }
@@ -599,6 +868,8 @@ final class Admin
             Diff::CRON => __('Scheduled task without code', 'draco-insomnis'),
             Diff::CRITICAL => __('Configuration file', 'draco-insomnis'),
             Diff::PLUGIN => __('Active plugin', 'draco-insomnis'),
+            Diff::PLUGIN_FILE => __('Plugin file', 'draco-insomnis'),
+            Diff::DB => __('Database', 'draco-insomnis'),
         ];
     }
 
@@ -618,6 +889,14 @@ final class Admin
             Remediation::RESTORE => __('Restored from quarantine', 'draco-insomnis'),
             Remediation::REPLACE_CORE => __('Replaced with the official copy', 'draco-insomnis'),
             Remediation::DELETE => __('Deleted for good', 'draco-insomnis'),
+            Remediation::REPLACE_PLUGIN => __('Replaced with the official copy', 'draco-insomnis'),
+            Remediation::CLEAN_DB => __('Injected code removed', 'draco-insomnis'),
+            Remediation::REVOKE_ADMIN => __('Administrator rights removed', 'draco-insomnis'),
+            Remediation::RESTORE_ADMIN => __('Administrator rights given back', 'draco-insomnis'),
+            Remediation::DEACTIVATE_PLUGIN => __('Plugin deactivated', 'draco-insomnis'),
+            Remediation::ACTIVATE_PLUGIN => __('Plugin activated again', 'draco-insomnis'),
+            Remediation::UNSCHEDULE => __('Task unscheduled', 'draco-insomnis'),
+            Remediation::RESCHEDULE => __('Task scheduled again', 'draco-insomnis'),
         ];
 
         return $labels[$event] ?? $event;
