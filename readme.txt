@@ -4,7 +4,7 @@ Tags: security, firewall, anti-spam, login, smtp
 Requires at least: 6.5
 Tested up to: 7.2
 Requires PHP: 8.0
-Stable tag: 0.1.46
+Stable tag: 0.1.47
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -109,7 +109,7 @@ Shows what an intruder changed to stay, and what comes back after you removed it
 
 * **Core files against the WordPress.org checksums**: a modified core file, or PHP in wp-admin, wp-includes or the root that WordPress does not ship, is high from the first scan.
 * **Also watched**: administrators, plugins, must-use plugins, drop-ins, wp-config.php, .htaccess, PHP in uploads and scheduled tasks without code.
-* **Known vulnerabilities** (optional): installed plugins, themes and WordPress checked against Wordfence Intelligence (through OPNV) or WPVulnerability.
+* **Known vulnerabilities** (optional): installed plugins, themes and WordPress checked against Wordfence Intelligence (through OPNV), WPVulnerability or both.
 * **Baseline first**, reviewed once; then only what is new, changes or comes back. Each return raises the level.
 * **By itself twice a day**, a few seconds at a time so the site does not slow down, and an **e-mail** when it finds something medium or worse (both optional).
 
@@ -216,7 +216,7 @@ Data sent: the WordPress version and language, to https://api.wordpress.org/core
 
 Service: WordPress.org. Privacy policy: https://wordpress.org/about/privacy/
 
-= Known vulnerabilities (Wordfence Intelligence through OPNV, or WPVulnerability) =
+= Known vulnerabilities (Wordfence Intelligence through OPNV, WPVulnerability, or both) =
 
 What and why: Integrity checks installed plugins, themes and WordPress against known vulnerabilities. Only if switched on; twice a day.
 
@@ -237,6 +237,9 @@ The list of common providers on that screen only fills in the form: nothing is d
 Service: the mail provider the administrator has an account with, under the terms and privacy policy the administrator accepted with that provider. Draco has no agreement with any of them.
 
 == Changelog ==
+
+= 0.1.47 =
+* Integrity — known vulnerabilities from both sources at once: «Both» searches the Wordfence list through OPNV here and asks WPVulnerability too; the same vulnerability is shown once, and each finding says where it comes from.
 
 = 0.1.46 =
 * Server edition — its engines now have a namespace of their own, so a Draco plugin, Laravel package or CMS module of another version on the same server keeps working next to it (before, that site could stop answering).
@@ -265,13 +268,6 @@ Service: the mail provider the administrator has an account with, under the term
 * Firewall — the list of recent attacks says what each one was after (configuration and keys, backup copies, logs, server information pages, database tools, installers, known exploits, back doors) and names well-known attacks such as PHPUnit CVE-2017-9841, PHP-CGI or SPIP. It also shows the answer the visitor got and the whole browser string.
 * Firewall — rows from an administrator's address, such as your own tests, are marked, cannot be reported and do not count in the 7-day summary.
 * Evidence — the CSV for abuse reports has two new columns: what the attack was after and the known attack's name.
-* Translations — the new texts in all 39 languages.
-
-= 0.1.41 =
-* Firewall — "Hide versions" (off by default): takes the generator tags out of pages and feeds, and turns "?ver=" of styles and scripts into a code that still changes on every update, on public pages only.
-* Firewall — "Publish /.well-known/security.txt" (off by default), with the contact you choose; its expiry date renews itself. Only when WordPress is at the root of the domain.
-* Anti-copy — the log shows the answer the visitor got, the kind of route (content, search, user accounts) and the whole browser string. In log-only mode the event is written after WordPress answered.
-* Server edition — "draco audit" warns before it starts that a firewall may block the address that runs it, and stops and says BLOCKED if that happens.
 * Translations — the new texts in all 39 languages.
 
 Full history: [CHANGELOG.md](https://github.com/fermatacordis-create/draco-insomnis/blob/main/CHANGELOG.md).
